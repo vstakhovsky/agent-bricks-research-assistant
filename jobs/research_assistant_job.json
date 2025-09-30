@@ -1,0 +1,24 @@
+{
+  "name": "Agent Bricks Research Assistant",
+  "tasks": [
+    {
+      "task_key": "analyze",
+      "notebook_task": {
+        "notebook_path": "notebooks/02_agent_planner_and_analyst.py"
+      }
+    },
+    {
+      "task_key": "report",
+      "depends_on": [
+        {
+          "task_key": "analyze"
+        }
+      ],
+      "notebook_task": {
+        "notebook_path": "notebooks/03_report_builder.py"
+      }
+    }
+  ],
+  "timeout_seconds": 0,
+  "max_concurrent_runs": 1
+}
