@@ -1,0 +1,7 @@
+flowchart LR
+  UI[Streamlit UI] -->|query| Agent[Planner/Analyst]
+  Agent -->|collect| VectorStore[Vector Search]
+  Agent -->|fan-out| DBJob[Databricks Job]
+  DBJob -->|compute| Cluster[(Job Cluster)]
+  Agent -->|log| MLflow[(MLflow Tracking)]
+  Agent -->|report| UI
