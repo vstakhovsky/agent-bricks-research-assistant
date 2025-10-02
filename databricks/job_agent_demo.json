@@ -1,0 +1,39 @@
+{
+  "name": "Agent Bricks — Demo Job",
+  "max_concurrent_runs": 1,
+  "email_notifications": { "no_alert_for_skipped_runs": true },
+  "timeout_seconds": 0,
+  "format": "MULTI_TASK",
+  "tasks": [
+    {
+      "task_key": "agent_demo_notebook",
+      "notebook_task": {
+        "notebook_path": "/Repos/v.stakhovsky@gmail.com/agent-bricks-research-assistant/notebooks/05_agent_databricks_demo.py",
+        "source": "WORKSPACE",
+        "base_parameters": {
+          "query": "What are top checkout risks in food delivery?",
+          "seed":  "checkout"
+        }
+      },
+      "job_cluster_key": "demo_cluster",
+      "timeout_seconds": 0,
+      "max_retries": 0,
+      "min_retry_interval_millis": 0,
+      "retry_on_timeout": false
+    }
+  ],
+  "job_clusters": [
+    {
+      "job_cluster_key": "demo_cluster",
+      "new_cluster": {
+        "spark_version": "16.4.x-scala2.12",
+        "runtime_engine": "STANDARD",
+        "num_workers": 1,
+        "node_type_id": "m5d.large",
+        "data_security_mode": "NONE",
+        "autotermination_minutes": 30,
+        "custom_tags": { "ResourceClass": "SingleNode" }
+      }
+    }
+  ]
+}

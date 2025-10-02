@@ -1,0 +1,14 @@
+sequenceDiagram
+  actor User
+  participant UI as Streamlit UI
+  participant Agent
+  participant DB as Databricks Jobs/Cluster
+  participant ML as MLflow
+
+  User->>UI: Enter research query
+  UI->>Agent: run(query)
+  Agent->>DB: POST /api/2.1/jobs/run-now (notebook)
+  DB-->>Agent: run_id
+  Agent->>ML: log params/metrics
+  DB-->>Agent: artifacts (report.md, plan.json)
+  Agent-->>UI: render results
