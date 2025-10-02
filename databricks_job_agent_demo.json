@@ -1,0 +1,17 @@
+{
+  "name": "agent_bricks_demo_job",
+  "existing_cluster_id": "",
+  "timeout_seconds": 0,
+  "max_concurrent_runs": 1,
+  "tasks": [
+    {
+      "task_key": "agent_demo_task",
+      "notebook_task": {
+        "notebook_path": "/Shared/agent_bricks/05_agent_databricks_demo.py",
+        "base_parameters": {
+          "query": "What are top checkout risks in food delivery?"
+        }
+      }
+    }
+  ]
+}
