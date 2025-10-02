@@ -1,88 +1,147 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # Agent Bricks — Databricks Demo Notebook
-# MAGIC **Goal:** run an agentic research flow on Databricks, log to MLflow, and persist a Markdown report.
+# MAGIC
+# MAGIC Этот ноутбук демонстрирует минимальный "агент" без внешних LLM-ключей:
+# MAGIC 1) План -> 2) Сбор контекста (простейший поиск по тестовому корпусу) -> 3) Аналитика -> 4) Отчёт (Markdown)
+# MAGIC + логирование плана/метрик/отчёта в MLflow (Artifacts, Params, Metrics).
 
 # COMMAND ----------
 
-# Widgets (appear in Databricks UI)
-dbutils.widgets.text("query", "What are top checkout risks in food delivery?")
-dbutils.widgets.text("seed",  "checkout")  # simple deterministic seed for demo
+# MAGIC %md
+# MAGIC ## 0. Controls
 
+# COMMAND ----------
+
+# DBTITLE 1,Widgets
+dbutils.widgets.text("query", "What are top checkout risks in food delivery?", "Research query")
 QUERY = dbutils.widgets.get("query")
-SEED  = dbutils.widgets.get("seed")
-
-print(f"Query: {QUERY}")
-print(f"Seed : {SEED}")
 
 # COMMAND ----------
 
-# Setup MLflow
-import mlflow, time, json, textwrap, os, hashlib, random
-
-mlflow.set_experiment("/Shared/agent-bricks-demo")  # experiment will be created if missing
-run_name = f"agent_bricks_demo_{int(time.time())}"
-
-def _hash(s: str) -> float:
-    return (int(hashlib.sha256(s.encode()).hexdigest(), 16) % 100) / 100.0
+# MAGIC %md
+# MAGIC ## 1. Sample corpus (toy data)
 
 # COMMAND ----------
 
-# A very small "agentic" pipeline for demo purposes --------------------------
-def plan(query: str, seed: str):
-    tasks = [{"name": "Collect"}, {"name": "Analyze"}, {"name": "Report"}]
-    return {"subtasks": tasks}
+import re, json, math, time
+from collections import Counter
+import mlflow
+import pandas as pd
 
-def collect(query: str, seed: str):
-    # In a real flow you'd hit search tools, vector DB, etc.
-    findings = [
-        "Payment declines due to 3DS / SCA friction",
-        "Address / courier mismatch leads to late deliveries",
-        "Cart abandonment at promo-code step"
-    ]
-    # pseudo confidence from seed
-    conf = round(0.7 + 0.3 * _hash(query + seed), 2)
-    return findings, conf
-
-def analyze(findings):
-    bullets = "\n".join([f"- {f}" for f in findings])
-    return f"## Findings\n{bullets}\n"
-
-def make_report(query, findings_md, conf):
-    body = textwrap.dedent(f"""
-    **Query:** {query}
-
-    {findings_md}
-    ## Business Value
-    - Reduce payment declines → +1–3% approval rate
-    - Improve courier/address validation → fewer refunds
-    - Streamline promo-code UX → lower cart abandonment
-    """).strip()
-    return "# Report\n\n" + body, conf
+corpus = [
+    "High checkout drop-off due to payment declines in food delivery platforms.",
+    "Users complain about long address forms and confusing promo code fields.",
+    "Mobile checkout often breaks on old devices and slow connections.",
+    "Fraud screening sometimes blocks legitimate transactions, lowering conversion.",
+    "3D Secure step adds friction. Customers abandon when they must retype card.",
+    "Upsell modals slow down the path to pay and distract from confirmation.",
+    "Lack of guest checkout and forced account creation leads to churn.",
+    "Coupon stacking rules are unclear; customers feel cheated when discount fails.",
+    "Delivery fee shown too late; sticker shock happens on final step.",
+    "Apple Pay / Google Pay increase conversion when available and surfaced early."
+]
 
 # COMMAND ----------
 
-# Run & log to MLflow --------------------------------------------------------
-with mlflow.start_run(run_name=run_name) as run:
-    the_plan = plan(QUERY, SEED)
-    findings, conf = collect(QUERY, SEED)
-    findings_md = analyze(findings)
-    report_md, quality = make_report(QUERY, findings_md, conf)
+# MAGIC %md
+# MAGIC ## 2. Tiny "agent" pipeline
 
-    # Log params/metrics/artifacts
+# COMMAND ----------
+
+def agent_plan(query: str):
+    return {
+        "query": query,
+        "subtasks": [
+            {"name": "collect"},
+            {"name": "analyze"},
+            {"name": "report"}
+        ],
+        "timestamp": time.time()
+    }
+
+def agent_collect(query: str, corpus: list, top_k: int = 5):
+    # наивный keyword score
+    q_tokens = [t for t in re.findall(r"[a-zA-Z0-9]+", query.lower()) if len(t) > 2]
+    scored = []
+    for line in corpus:
+        score = sum(line.lower().count(tok) for tok in q_tokens)
+        scored.append((score, line))
+    scored.sort(reverse=True, key=lambda x: x[0])
+    top = [x[1] for x in scored[:top_k] if x[0] > 0]
+    # если ключевого совпадения нет — берём первые 3 строки «для отчёта»
+    if not top:
+        top = corpus[:3]
+    return top
+
+def agent_analyze(evidence: list):
+    # частотки по ключевым словам как суррогат "инсайтов"
+    tokens = re.findall(r"[a-zA-Z0-9]+", " ".join(evidence).lower())
+    c = Counter(tokens)
+    findings = []
+    for k in ["payment", "declines", "address", "promo", "mobile", "fraud",
+              "secure", "upsell", "guest", "account", "coupon", "discount",
+              "delivery", "fee", "apple", "google", "pay"]:
+        if c[k] > 0:
+            findings.append(f"- {k}: {c[k]} mentions")
+    quality_score = min(0.95, 0.5 + 0.05*len(set(tokens)))  # игрушечная метрика качества
+    return findings, float(quality_score)
+
+def agent_report_md(query: str, evidence: list, findings: list, quality_score: float):
+    md = []
+    md.append(f"**Query:** {query}\n")
+    md.append("## Findings")
+    md.extend(findings if findings else ["- (no strong signals in toy data)"])
+    md.append("\n## Evidence (top lines)")
+    for i, e in enumerate(evidence, 1):
+        md.append(f"{i}. {e}")
+    md.append(f"\n---\n_quality_score: **{quality_score:.2f}**_")
+    return "\n".join(md)
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 3. Run
+
+# COMMAND ----------
+
+plan = agent_plan(QUERY)
+evidence = agent_collect(QUERY, corpus, top_k=5)
+findings, quality = agent_analyze(evidence)
+report_md = agent_report_md(QUERY, evidence, findings, quality)
+
+displayHTML(f"<pre>{json.dumps(plan, indent=2)}</pre>")
+displayHTML(f"<pre>{report_md}</pre>")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 4. Log to MLflow
+
+# COMMAND ----------
+
+import tempfile, os, json
+
+mlflow.set_experiment("/Shared/agent_bricks_demo")
+
+with mlflow.start_run(run_name="agent_bricks_demo") as run:
     mlflow.log_param("query", QUERY)
-    mlflow.log_param("seed", SEED)
-    mlflow.log_metric("quality_score", float(quality))
-    mlflow.log_text(json.dumps({"plan": the_plan}, indent=2), "plan.json")
-    mlflow.log_text(findings_md, "findings.md")
-    mlflow.log_text(report_md,   "report.md")
+    mlflow.log_metric("quality_score", quality)
 
-    print("MLflow run_id:", run.info.run_id)
-    print("Quality score:", quality)
-    print("Artifacts: plan.json, findings.md, report.md")
+    # сохранить артефакты
+    with open("/tmp/plan.json", "w") as f:
+        json.dump(plan, f, indent=2)
+    with open("/tmp/report.md", "w") as f:
+        f.write(report_md)
+    pd.DataFrame({"evidence": evidence}).to_csv("/tmp/evidence.csv", index=False)
+
+    mlflow.log_artifact("/tmp/plan.json", artifact_path="agent")
+    mlflow.log_artifact("/tmp/report.md", artifact_path="agent")
+    mlflow.log_artifact("/tmp/evidence.csv", artifact_path="agent")
+
+run_info = {"experiment": "/Shared/agent_bricks_demo"}
+displayHTML(f"<pre>{json.dumps(run_info, indent=2)}</pre>")
 
 # COMMAND ----------
 # MAGIC %md
-# MAGIC ### How to view results
-# MAGIC - **Experiments** → `/Shared/agent-bricks-demo` → latest run
-# MAGIC - See `metrics/quality_score`, `artifacts/report.md`
+# MAGIC ✅ Готово. Ищите артефакты в **Experiments → /Shared/agent_bricks_demo**.
